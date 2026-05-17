@@ -61,6 +61,20 @@ def summarize_fixture_runs(
 
     fixture_name = fixture_runs[0]["fixture_name"]
     n_runs = len(fixture_runs)
+    fixture_sha256 = fixture_runs[0].get("fixture_sha256", "")
+    probe_bank_sha256 = fixture_runs[0].get("probe_bank_sha256", "")
+
+    for run in fixture_runs[1:]:
+        if run.get("fixture_sha256", "") != fixture_sha256:
+            raise ValueError(
+                f"{fixture_name}: fixture_sha256 changed across runs; "
+                "refusing to summarize incompatible payloads"
+            )
+        if run.get("probe_bank_sha256", "") != probe_bank_sha256:
+            raise ValueError(
+                f"{fixture_name}: probe_bank_sha256 changed across runs; "
+                "refusing to summarize incompatible payloads"
+            )
 
     # Per-probe-per-dimension aggregation across runs
     probe_ids = [p["id"] for p in fixture_runs[0]["probes"]]
@@ -112,7 +126,33 @@ def summarize_fixture_runs(
         "overall_median": overall_median,
         "misses": misses,
         "compression": fixture_runs[0].get("compression", {}),
+        "fixture_sha256": fixture_sha256,
+        "probe_bank_sha256": probe_bank_sha256,
     }
+
+
+def _baseline_incompatibility(
+    current: Dict[str, Any],
+    baseline: Optional[Dict[str, Any]],
+) -> Optional[str]:
+    """Explain why a baseline cannot safely produce deltas for one fixture."""
+    if baseline is None:
+        return None
+
+    current_fixture = current.get("fixture_sha256", "")
+    current_probes = current.get("probe_bank_sha256", "")
+    baseline_fixture = baseline.get("fixture_sha256", "")
+    baseline_probes = baseline.get("probe_bank_sha256", "")
+
+    if not all((current_fixture, current_probes, baseline_fixture, baseline_probes)):
+        return "missing fixture/probe fingerprints"
+    if current_fixture != baseline_fixture and current_probes != baseline_probes:
+        return "fixture and probe bank changed"
+    if current_fixture != baseline_fixture:
+        return "fixture changed"
+    if current_probes != baseline_probes:
+        return "probe bank changed"
+    return None
 
 
 def render_report(
@@ -144,6 +184,7 @@ def render_report(
     baseline_by_name: Dict[str, Dict[str, Any]] = {}
     if baseline_summaries:
         baseline_by_name = {s["fixture_name"]: s for s in baseline_summaries}
+    incompatible_baselines: List[Dict[str, str]] = []
 
     # Main table
     header = ["Fixture"] + DIMENSIONS + ["overall"]
@@ -152,18 +193,41 @@ def render_report(
     for s in summaries:
         row = [s["fixture_name"]]
         baseline = baseline_by_name.get(s["fixture_name"])
+        incompatibility = _baseline_incompatibility(s, baseline)
+        if incompatibility and baseline is not None:
+            incompatible_baselines.append({
+                "fixture_name": s["fixture_name"],
+                "reason": incompatibility,
+            })
         for d in DIMENSIONS:
             cur = s["dimension_medians"][d]
-            if baseline and d in baseline.get("dimension_medians", {}):
+            if (
+                baseline
+                and not incompatibility
+                and d in baseline.get("dimension_medians", {})
+            ):
                 row.append(_format_delta(baseline["dimension_medians"][d], cur))
             else:
                 row.append(_format_score(cur))
-        if baseline:
+        if baseline and not incompatibility:
             row.append(_format_delta(baseline["overall_median"], s["overall_median"]))
         else:
             row.append(_format_score(s["overall_median"]))
         lines.append("| " + " | ".join(row) + " |")
     lines.append("")
+
+    if incompatible_baselines:
+        lines.append("### Baseline comparisons skipped")
+        lines.append("")
+        lines.append(
+            "Deltas were omitted for fixtures whose inputs no longer match the "
+            "baseline. Re-run the baseline against the current fixture and probe "
+            "bank before interpreting score changes."
+        )
+        lines.append("")
+        for item in incompatible_baselines:
+            lines.append(f"- `{item['fixture_name']}`: {item['reason']}")
+        lines.append("")
 
     # Compression metadata
     lines.append("### Compression summary")

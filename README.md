@@ -65,6 +65,11 @@ python3 run_eval.py \
 `results/<label>/report.md` is paste-ready for a PR body. Per-run JSON
 goes to `results/<label>/runs/`.
 
+When `--compare-to` is used, the harness only renders deltas when the
+current run and baseline used identical fixture and probe-bank contents.
+If either input changed, the report calls that out and omits the deltas
+instead of comparing unlike eval targets.
+
 ## What ships
 
 | Path | Purpose |
