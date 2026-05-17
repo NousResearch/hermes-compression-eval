@@ -200,7 +200,14 @@ def test_build_judge_prompt_includes_all_score_scale_levels():
 # ---------- report.summarize_fixture_runs ----------
 
 
-def _fake_run(fixture_name: str, run_index: int, probe_scores: dict) -> dict:
+def _fake_run(
+    fixture_name: str,
+    run_index: int,
+    probe_scores: dict,
+    *,
+    fixture_sha256: str = "fixture-v1",
+    probe_bank_sha256: str = "probes-v1",
+) -> dict:
     """Build a synthetic per-run payload for summariser tests."""
     probes = []
     for pid, per_dim in probe_scores.items():
@@ -220,6 +227,8 @@ def _fake_run(fixture_name: str, run_index: int, probe_scores: dict) -> dict:
     return {
         "fixture_name": fixture_name,
         "run_index": run_index,
+        "fixture_sha256": fixture_sha256,
+        "probe_bank_sha256": probe_bank_sha256,
         "compression": {
             "pre_tokens": 10000,
             "post_tokens": 5000,
@@ -278,6 +287,20 @@ def test_summarize_medians_across_runs():
     assert s["runs"] == 3
 
 
+def test_summarize_rejects_mixed_input_fingerprints():
+    runs = [
+        _fake_run("fx1", 1, {"p": _all_dims(4)}),
+        _fake_run(
+            "fx1",
+            2,
+            {"p": _all_dims(4)},
+            fixture_sha256="fixture-v2",
+        ),
+    ]
+    with pytest.raises(ValueError, match="fixture_sha256 changed"):
+        summarize_fixture_runs(runs)
+
+
 def test_summarize_empty_input():
     assert summarize_fixture_runs([]) == {}
 
@@ -320,6 +343,50 @@ def test_render_report_shows_deltas_when_baseline_provided():
     # Improvement of +1 from 3 -> 4 on every dim
     assert "+1.00" in md
     assert "Deltas shown against baseline" in md
+
+
+def test_render_report_skips_deltas_when_fixture_changed():
+    baseline_runs = [_fake_run("fx", 1, {"p1": _all_dims(3)})]
+    current_runs = [
+        _fake_run(
+            "fx",
+            1,
+            {"p1": _all_dims(4)},
+            fixture_sha256="fixture-v2",
+        )
+    ]
+    baseline = [summarize_fixture_runs(baseline_runs)]
+    current = [summarize_fixture_runs(current_runs)]
+    md = render_report(
+        label="test",
+        compressor_model="m",
+        judge_model="m",
+        runs_per_fixture=1,
+        summaries=current,
+        baseline_summaries=baseline,
+    )
+    assert "+1.00" not in md
+    assert "Baseline comparisons skipped" in md
+    assert "`fx`: fixture changed" in md
+
+
+def test_render_report_skips_deltas_when_old_baseline_lacks_fingerprints():
+    baseline_runs = [_fake_run("fx", 1, {"p1": _all_dims(3)})]
+    current_runs = [_fake_run("fx", 1, {"p1": _all_dims(4)})]
+    baseline = [summarize_fixture_runs(baseline_runs)]
+    baseline[0]["fixture_sha256"] = ""
+    baseline[0]["probe_bank_sha256"] = ""
+    current = [summarize_fixture_runs(current_runs)]
+    md = render_report(
+        label="test",
+        compressor_model="m",
+        judge_model="m",
+        runs_per_fixture=1,
+        summaries=current,
+        baseline_summaries=baseline,
+    )
+    assert "+1.00" not in md
+    assert "`fx`: missing fixture/probe fingerprints" in md
 
 
 def test_render_report_lists_misses_section():

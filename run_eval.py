@@ -10,6 +10,7 @@ agent uses). Does not run in CI. See README.md for usage examples.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import sys
@@ -68,6 +69,19 @@ def _load_probes(name: str) -> Dict[str, Any]:
         return json.load(fh)
 
 
+def _sha256_file(path: Path) -> str:
+    """Return a stable content hash for one on-disk eval input file."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _input_fingerprints(name: str) -> Dict[str, str]:
+    """Hash the fixture and probe bank that define one eval target."""
+    return {
+        "fixture_sha256": _sha256_file(FIXTURES_DIR / f"{name}.json"),
+        "probe_bank_sha256": _sha256_file(PROBES_DIR / f"{name}.probes.json"),
+    }
+
+
 def _resolve_runtime(
     *,
     provider_override: Optional[str],
@@ -102,6 +116,7 @@ def _run_one_fixture(
 ) -> Dict[str, Any]:
     fx = _load_fixture(fixture_name)
     probes = _load_probes(fixture_name)
+    fingerprints = _input_fingerprints(fixture_name)
 
     logger.info(
         "[%s run=%d] compressing (%d messages, ctx=%d)",
@@ -196,6 +211,7 @@ def _run_one_fixture(
     return {
         "fixture_name": fixture_name,
         "run_index": run_index,
+        **fingerprints,
         "compression": {
             "pre_tokens": compression["pre_tokens"],
             "post_tokens": compression["post_tokens"],
