@@ -165,10 +165,18 @@ def _sanitize_for_chat_api(
                 "content": f"[earlier tool result]\n{content or ''}",
             })
             continue
-        new = {"role": role, "content": m.get("content", "")}
+        content = m.get("content", "")
+        # Normalize multimodal list content to text, same as the tool branch
+        # above. Without this, a same-role merge below f-strings the raw list
+        # into a Python repr (e.g. "[{'type': 'text', ...}]") that leaks into
+        # the continuation prompt.
+        if isinstance(content, list):
+            content = "\n".join(
+                p.get("text", "") for p in content if isinstance(p, dict)
+            )
         # Drop tool_calls — the downstream assistant message's content
         # still describes what the agent was doing.
-        clean.append(new)
+        clean.append({"role": role, "content": content})
     # Collapse consecutive same-role turns into one (alternation rule)
     merged: List[Dict[str, Any]] = []
     for m in clean:
