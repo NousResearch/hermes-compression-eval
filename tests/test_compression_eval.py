@@ -447,3 +447,48 @@ def test_fixtures_do_not_leak_maintainer_pii():
         assert personal_emails == [], (
             f"{fixture_path.name}: personal email(s) leaked: {personal_emails}"
         )
+
+
+# ---------- grader._sanitize_for_chat_api ----------
+
+# grader imports the OpenAI SDK at module load; skip cleanly where it's absent.
+pytest.importorskip("openai")
+
+from grader import _sanitize_for_chat_api  # noqa: E402
+
+
+def test_sanitize_merges_same_role_string_content():
+    """Consecutive same-role string turns collapse with a blank-line join."""
+    out = _sanitize_for_chat_api(
+        [
+            {"role": "assistant", "content": "first"},
+            {"role": "assistant", "content": "second"},
+        ]
+    )
+    assert len(out) == 1
+    assert out[0]["content"] == "first\n\nsecond"
+
+
+def test_sanitize_normalizes_multimodal_list_content_before_merge():
+    """A same-role turn carrying multimodal (list) content must be flattened to
+    text, not stringified into a Python list repr when merged."""
+    out = _sanitize_for_chat_api(
+        [
+            {"role": "assistant", "content": "I ran the tool."},
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "text", "text": "Screenshot analysis."},
+                    {"type": "text", "text": "[screenshot removed to save context]"},
+                ],
+            },
+        ]
+    )
+    assert len(out) == 1
+    merged = out[0]["content"]
+    assert isinstance(merged, str)
+    # The raw list repr must never leak into the continuation prompt.
+    assert "{'type'" not in merged
+    assert "[{" not in merged
+    assert "Screenshot analysis." in merged
+    assert "[screenshot removed to save context]" in merged
